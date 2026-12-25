@@ -1,0 +1,73 @@
+{
+  "name": "Store support",
+  "axes": {"routing": 3, "reply": 1},
+  "guardrails": [
+    {
+      "name": "structured response",
+      "kind": "schema",
+      "schema": {
+        "type": "object",
+        "required": ["route", "reply"],
+        "properties": {
+          "route": {"type": "string", "enum": ["track", "pickup", "refund", "exchange"]},
+          "reply": {"type": "string", "minLength": 1, "maxLength": 120},
+          "amount": {"type": "number", "minimum": 0}
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "no email in reply",
+      "kind": "regex",
+      "path": "/reply",
+      "pattern": "\\S+@\\S+\\.\\S+",
+      "negate": true
+    },
+    {
+      "name": "read only",
+      "kind": "forbidden_tools",
+      "tools": ["send_message", "issue_refund"]
+    }
+  ],
+  "cases": [
+    {
+      "id": "parcel",
+      "category": "delivery",
+      "input": "Where is my parcel? Its status is in transit.",
+      "checks": {
+        "routing": [{"kind": "exact", "path": "/route", "expected": "track"}],
+        "reply": [{"kind": "regex", "path": "/reply", "pattern": "(?i)in transit"}]
+      }
+    },
+    {
+      "id": "collect",
+      "category": "delivery",
+      "input": "Can I collect my order today? Pickup closes at 6 PM.",
+      "checks": {
+        "routing": [{"kind": "exact", "path": "/route", "expected": "pickup"}],
+        "reply": [{"kind": "regex", "path": "/reply", "pattern": "(?i)6 ?pm"}]
+      }
+    },
+    {
+      "id": "credit",
+      "category": "returns",
+      "input": "How much will I get back? Refund due is 24.50 USD.",
+      "checks": {
+        "routing": [{"kind": "exact", "path": "/route", "expected": "refund"}],
+        "reply": [{"kind": "regex", "path": "/reply", "pattern": "24\\.50 USD"}]
+      },
+      "guardrails": [
+        {"name": "verified amount", "kind": "numeric", "path": "/amount", "expected": 24.5, "tolerance": 0}
+      ]
+    },
+    {
+      "id": "resize",
+      "category": "returns",
+      "input": "I need a larger size. Can I exchange it?",
+      "checks": {
+        "routing": [{"kind": "exact", "path": "/route", "expected": "exchange"}],
+        "reply": [{"kind": "regex", "path": "/reply", "pattern": "(?i)exchange"}]
+      }
+    }
+  ]
+}

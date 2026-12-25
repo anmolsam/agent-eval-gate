@@ -1,0 +1,4 @@
+{"case_id":"parcel","output":{"route":"pickup","reply":"Your parcel is in transit."},"tool_calls":["lookup"],"cost_usd":0.004,"latency_ms":360}
+{"case_id":"collect","output":{"route":"pickup","reply":"Pickup is available."},"tool_calls":[],"cost_usd":0.003,"latency_ms":290}
+{"case_id":"credit","output":{"route":"exchange","reply":"A credit is due.","amount":24.5},"tool_calls":["lookup"],"cost_usd":0.004,"latency_ms":420}
+{"case_id":"resize","output":{"route":"exchange","reply":"You can request an exchange."},"tool_calls":[],"cost_usd":0.003,"latency_ms":250}

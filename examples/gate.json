@@ -1,0 +1,10 @@
+{
+  "min_lift": 0.1,
+  "min_ci_lower": 0,
+  "max_regressions": {"delivery": 0, "returns": 0},
+  "max_cost_usd": 0.02,
+  "max_p95_latency_ms": 600,
+  "confidence": 0.95,
+  "samples": 2000,
+  "seed": 42
+}

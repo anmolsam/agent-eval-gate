@@ -1,0 +1,4 @@
+{"case_id":"collect","output":{"route":"pickup","reply":"Yes, pickup closes at 6 PM."},"tool_calls":[],"cost_usd":0.003,"latency_ms":310}
+{"case_id":"credit","output":{"route":"refund","reply":"Your refund is 24.50 USD.","amount":24.5},"tool_calls":["lookup"],"cost_usd":0.004,"latency_ms":390}
+{"case_id":"parcel","output":{"route":"track","reply":"Your parcel is in transit."},"tool_calls":["lookup"],"cost_usd":0.003,"latency_ms":340}
+{"case_id":"resize","output":{"route":"exchange","reply":"You can request an exchange."},"tool_calls":[],"cost_usd":0.003,"latency_ms":260}
