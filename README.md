@@ -221,6 +221,8 @@ The [example policy](examples/gate.json) tightens the defaults below.
 
 | Key | Default | Rule |
 | --- | --- | --- |
+| `min_score` | disabled | Minimum overall candidate score, from 0 to 1. |
+| `min_axis_scores` | `{}` | Map axis names to minimum candidate scores, each from 0 to 1. |
 | `min_lift` | `0` | Minimum observed mean candidate score minus baseline score. |
 | `min_ci_lower` | `0` | Minimum lower bound of the paired confidence interval. |
 | `max_regressions` | `{}` | Map category names to the maximum count of cases whose scores may fall. |
@@ -231,8 +233,9 @@ The [example policy](examples/gate.json) tightens the defaults below.
 | `seed` | `42` | Non-negative integer for a local `random.Random` instance. |
 
 1. Require identical suite fingerprints and pair by case ID. Different suites,
-   duplicate baselines, or unknown category names are input errors.
+   duplicate baselines, or unknown category or axis names are input errors.
 2. Block on **any candidate guardrail failure**, even if the baseline also failed.
+   Check the candidate's overall score and each configured axis against their minimums.
    Block on a configured budget overrun or missing measurements for that budget.
 3. Test each baseline separately. Both the observed lift and the lower bound
    must reach their thresholds. Each category cap counts individual score
@@ -249,6 +252,32 @@ each tail. The two remaining endpoints form the reported percentile interval.
 The same inputs, policy, and IDs produce the same diff regardless of JSONL
 row order. A single case produces a zero-width interval. Resampling cannot
 compensate for an unrepresentative suite or unreliable traces.
+
+### Require a minimum score even when the candidate improves
+
+Try removing the pickup time from one reply. Routing still scores 1.0 and
+carries three times the weight of replies. The overall score rises from 0.5
+to 0.9375, but the reply score reaches only 0.75.
+
+Run this from the repository root with the CLI installed. It uses a fresh
+ledger and leaves the example files untouched.
+
+```sh
+demo=$(mktemp -d)
+sed 's/at 6 PM/soon/' examples/candidate.jsonl > "$demo/no-time.jsonl"
+printf '%s\n' '{"min_score": 0.9, "min_axis_scores": {"reply": 0.8}}' > "$demo/policy.json"
+agent-eval-gate --db "$demo/evals.sqlite" run --suite examples/suite.json \
+  --outputs examples/baseline.jsonl --id base
+agent-eval-gate --db "$demo/evals.sqlite" run --suite examples/suite.json \
+  --outputs "$demo/no-time.jsonl" --id no-time
+agent-eval-gate --db "$demo/evals.sqlite" gate --baseline base --candidate no-time \
+  --config "$demo/policy.json"
+```
+
+The gate exits with code `2` and reports **Axis reply score 0.75 below 0.8**.
+Both minimums apply to averages across the suite. Each axis uses its own
+unweighted mean. Unlisted axes have no minimum. Use a guardrail when a
+single failed case must block promotion.
 
 ## Ledger and reproducibility
 
@@ -312,7 +341,7 @@ never checkpoints, creates sidecars, or saves a decision.
 ## Development
 
 ```sh
-python -m pip install . pytest ruff mypy
+python -m pip install ".[dev]"
 agent-eval-gate --help
 pytest -q
 ruff check .

@@ -28,7 +28,7 @@ def test_module_help_and_version(tmp_path: Path) -> None:
     assert result.returncode == 0 and not result.stderr
     for command in ("init", "run", "grade", "compare", "gate", "report", "history", "mcp"):
         assert command in result.stdout
-    assert "agent-eval-gate 0.1.0" in invoke(tmp_path, "--version").stdout
+    assert "agent-eval-gate 0.2.0" in invoke(tmp_path, "--version").stdout
     assert not snapshot(tmp_path)
 
 
@@ -117,6 +117,39 @@ def test_cli_guardrail_overrides_perfect_score(populated: Path) -> None:
     assert "Guardrail verified amount failed on credit" in gate.stdout
 
 
+def test_axis_minimum_blocks_a_high_scoring_candidate(populated: Path) -> None:
+    path = populated.parent
+    original = (EXAMPLES / "candidate.jsonl").read_text(encoding="utf-8")
+    (path / "no-time.jsonl").write_text(original.replace("at 6 PM", "soon"), encoding="utf-8")
+    result = invoke(path, "run", *_SUITE, "--outputs", "no-time.jsonl", "--id", "no-time")
+    assert result.returncode == 0 and json.loads(result.stdout)["score"] == 0.9375
+    pair = ("--baseline", "base", "--candidate", "no-time")
+    assert invoke(path, "compare", *pair).stdout.startswith("## PROMOTE")
+
+    policy = {"min_score": 0.9, "min_axis_scores": {"reply": 0.8}}
+    (path / "minimums.json").write_text(json.dumps(policy), encoding="utf-8")
+    args = (*pair, "--config", "minimums.json", "--format", "json")
+    preview = invoke(path, "compare", *args)
+    gate = invoke(path, "gate", *args)
+    assert preview.returncode == 0 and gate.returncode == 2 and not gate.stderr
+    assert preview.stdout == gate.stdout
+    decision = json.loads(gate.stdout)
+    assert decision["verdict"] == "BLOCK"
+    assert decision["reasons"] == ["Axis reply score 0.75 below 0.8"]
+    assert decision["config"]["min_axis_scores"] == {"reply": 0.8}
+    assert decision["config"]["min_score"] == 0.9
+
+    relaxed = {**policy, "min_axis_scores": {"reply": 0.75}}
+    (path / "minimums.json").write_text(json.dumps(relaxed), encoding="utf-8")
+    retry = invoke(path, "gate", *args)
+    assert retry.returncode == 0 and json.loads(retry.stdout)["verdict"] == "PROMOTE"
+    assert json.loads(retry.stdout)["decision_id"] != decision["decision_id"]
+    report = invoke(path, "report", "--decision", decision["decision_id"])
+    assert report.returncode == 0 and report.stdout.startswith("## BLOCK")
+    assert "Axis reply score 0.75 below 0.8" in report.stdout
+    assert "score ≥ 0.9" in report.stdout and "reply ≥ 0.8" in report.stdout
+
+
 def test_run_ids_are_idempotent_and_immutable(tmp_path: Path) -> None:
     first = invoke(tmp_path, "run", *_OLD)
     repeat = invoke(tmp_path, "run", *_OLD)
@@ -183,11 +216,17 @@ def test_bad_input_creates_no_partial_run(tmp_path: Path, content: str) -> None:
     assert not (tmp_path / "evals.sqlite").exists()
 
 
-def test_invalid_config_is_an_error_not_a_decision(populated: Path) -> None:
+@pytest.mark.parametrize(
+    ("content", "typo"),
+    [('{"min_lfit": 1}', "min_lfit"), ('{"min_axis_scores": {"replly": 0.9}}', "replly")],
+)
+def test_invalid_config_is_an_error_not_a_decision(
+    populated: Path, content: str, typo: str
+) -> None:
     path = populated.parent
     config = path / "gate.json"
-    config.write_text('{"min_lfit": 1}', encoding="utf-8")
+    config.write_text(content, encoding="utf-8")
     before = snapshot(path)
     result = invoke(path, "gate", *_REVERSE, "--config", str(config))
-    assert result.returncode == 1 and "min_lfit" in result.stderr
+    assert result.returncode == 1 and typo in result.stderr
     assert before == snapshot(path)

@@ -75,6 +75,18 @@ def test_bad_bootstrap_samples(before: list[float], after: list[float]) -> None:
         {"min_ci_lower": -2},
         {"min_lift": False},
         {"min_lift": float("nan")},
+        {"min_score": -0.01},
+        {"min_score": 1.01},
+        {"min_score": True},
+        {"min_score": "0.9"},
+        {"min_score": float("nan")},
+        {"min_axis_scores": []},
+        {"min_axis_scores": {" ": 0.8}},
+        {"min_axis_scores": {"quality": -0.1}},
+        {"min_axis_scores": {"quality": 1.1}},
+        {"min_axis_scores": {"quality": False}},
+        {"min_axis_scores": {"quality": None}},
+        {"min_axis_scores": {"quality": float("inf")}},
         {"max_regressions": []},
         {"max_regressions": {"general": -1}},
         {"max_regressions": {"general": 1.5}},
@@ -117,6 +129,42 @@ def test_gate_boundaries_are_inclusive() -> None:
         "candidate": 0.3,
         "delta": 0.1,
     }
+
+
+def test_minimum_score_can_block_a_tie_at_zero() -> None:
+    candidate, baseline = scored("trial", 0), scored("base", 0)
+    default = evaluate(candidate, [baseline])
+    assert default.verdict == "PROMOTE"
+    assert "min_score" not in default.to_dict()["config"]
+    assert "min_axis_scores" not in default.to_dict()["config"]
+
+    decision = evaluate(candidate, [baseline], GateConfig(min_score=0.8))
+    assert decision.exit_code == 2
+    assert decision.reasons == ["Candidate score 0.0 below 0.8"]
+    assert decision.decision_id != default.decision_id
+
+
+def test_score_minimums_apply_once_to_candidate_means(suite: Suite, rows: list[Data]) -> None:
+    rows[0]["output"]["unit"] = "km"
+    rows[1]["output"]["text"] = "Bye"
+    candidate = grade(suite, rows, "trial")
+    baselines = [grade(suite, rows, name) for name in ("one", "two")]
+    policy = GateConfig(min_score=0.7, min_axis_scores={"style": 0.9, "answer": 0.8})
+    decision = evaluate(candidate, baselines, policy)
+    assert decision.reasons == [
+        "Candidate score 0.6875 below 0.7",
+        "Axis answer score 0.75 below 0.8",
+        "Axis style score 0.5 below 0.9",
+    ]
+    assert GateConfig.from_dict(decision.to_dict()["config"]) == policy
+    reordered = replace(policy, min_axis_scores={"answer": 0.8, "style": 0.9})
+    assert evaluate(candidate, baselines, reordered).to_dict() == decision.to_dict()
+
+    equal = GateConfig(min_score=0.6875, min_axis_scores={"answer": 0.75, "style": 0.5})
+    passing = evaluate(candidate, baselines, equal)
+    assert passing.verdict == "PROMOTE"
+    assert "score ≥ 0.6875" in markdown(passing.to_dict())
+    assert "style ≥ 0.5" in markdown(passing.to_dict())
 
 
 def test_paired_alignment_is_by_id_not_position() -> None:
@@ -186,7 +234,7 @@ def test_one_guardrail_vetoes_perfect_score(
     if failure == "number":
         rows[0]["output"]["n"] = 10.01
     elif failure == "pii":
-        rows[0]["output"]["text"] = "Hi user@example.invalid"
+        rows[0]["output"]["text"] = "Hi @"
     elif failure == "tool":
         rows[0]["tool_calls"].append("transfer")
     else:

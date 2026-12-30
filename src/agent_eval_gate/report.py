@@ -57,6 +57,10 @@ def markdown(decision: Data) -> str:
             f" {_metric(old['cost_usd'])} | {_metric(old['p95_latency_ms'])} |"
         )
     limits = [f"lift ≥ {policy['min_lift']}", f"CI lower bound ≥ {policy['min_ci_lower']}"]
+    if policy.get("min_score") is not None:
+        limits.append(f"score ≥ {policy['min_score']}")
+    for axis, minimum in sorted(policy.get("min_axis_scores", {}).items()):
+        limits.append(f"axis {_escape(axis)} ≥ {minimum}")
     if policy["max_cost_usd"] is not None:
         limits.append(f"total USD ≤ {policy['max_cost_usd']}")
     if policy["max_p95_latency_ms"] is not None:

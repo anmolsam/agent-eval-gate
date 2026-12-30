@@ -24,6 +24,11 @@ def _validate_sampling(samples: int, seed: int, confidence: float) -> None:
         raise ValueError("confidence must lie strictly between 0 and 1")
 
 
+def _validate_minimum(value: object, at: str) -> None:
+    if not 0 <= number(value, at) <= 1:
+        raise ValueError(f"{at} must be between 0 and 1")
+
+
 @dataclass(frozen=True)
 class GateConfig:
     min_lift: float = 0.0
@@ -34,6 +39,8 @@ class GateConfig:
     samples: int = _DEFAULT_SAMPLES
     seed: int = _DEFAULT_SEED
     confidence: float = _DEFAULT_CONFIDENCE
+    min_score: float | None = None
+    min_axis_scores: dict[str, float] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         _validate_sampling(self.samples, self.seed, self.confidence)
@@ -47,12 +54,26 @@ class GateConfig:
         for category, cap in mapping(self.max_regressions, "max_regressions").items():
             label(category, "category")
             integer(cap, f"max_regressions.{category}")
+        if self.min_score is not None:
+            _validate_minimum(self.min_score, "min_score")
+        for axis, minimum in mapping(self.min_axis_scores, "min_axis_scores").items():
+            label(axis, "axis")
+            _validate_minimum(minimum, f"min_axis_scores.{axis}")
 
     @classmethod
     def from_dict(cls, raw: object) -> GateConfig:
         data = mapping(raw, "config")
         fields(data, "config", set(), {f.name for f in dataclass_fields(cls)})
         return cls(**data)
+
+    def to_dict(self) -> Data:
+        # Preserve the IDs and stored content of decisions made before score minimums.
+        data = asdict(self)
+        if self.min_score is None:
+            del data["min_score"]
+        if not self.min_axis_scores:
+            del data["min_axis_scores"]
+        return data
 
 
 @dataclass(frozen=True)
@@ -110,7 +131,7 @@ class Decision:
             {
                 "candidate": self.candidate["run_id"],
                 "baselines": [diff["baseline"]["run_id"] for diff in self.comparisons],
-                "config": asdict(self.config),
+                "config": self.config.to_dict(),
             }
         )
 
@@ -128,7 +149,7 @@ class Decision:
             "verdict": self.verdict,
             "candidate": self.candidate,
             "comparisons": self.comparisons,
-            "config": asdict(self.config),
+            "config": self.config.to_dict(),
             "reasons": self.reasons,
         }
 
@@ -138,6 +159,12 @@ def _candidate_failures(summary: Data, config: GateConfig) -> list[str]:
         f"Guardrail {failure['guardrail']} failed on {failure['case_id']}"
         for failure in summary["guardrail_failures"]
     ]
+    if config.min_score is not None and summary["score"] < config.min_score:
+        reasons.append(f"Candidate score {summary['score']} below {config.min_score}")
+    for axis, minimum in sorted(config.min_axis_scores.items()):
+        score = summary["axis_scores"][axis]
+        if score < minimum:
+            reasons.append(f"Axis {axis} score {score} below {minimum}")
     for metric, limit in (
         ("cost_usd", config.max_cost_usd),
         ("p95_latency_ms", config.max_p95_latency_ms),
@@ -238,6 +265,9 @@ def evaluate(
     if unknown:
         raise ValueError(f"unknown regression categories: {sorted(unknown)}")
     summary = candidate.summary()
+    unknown_axes = policy.min_axis_scores.keys() - summary["axis_scores"].keys()
+    if unknown_axes:
+        raise ValueError(f"unknown axes in min_axis_scores: {sorted(unknown_axes)}")
     reasons = _candidate_failures(summary, policy)
     comparisons = []
     for baseline in sorted(baselines, key=lambda run: run.run_id):
